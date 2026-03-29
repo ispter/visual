@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>三色布局页面</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            min-height: 100vh;
+        }
+
+        .header {
+            height: 50px;
+            background-color: blue;
+        }
+
+        .middle {
+            height: 600px;
+            background-color: transparent;
+            position: relative;
+        }
+
+        .bottom {
+            height: 400px;
+            background-color: transparent;
+        }
+
+        #network-graph {
+            width: 100%;
+            height: 100%;
+        }
+
+        .node {
+            cursor: pointer;
+        }
+
+        .node circle {
+            stroke: #fff;
+            stroke-width: 1.5px;
+        }
+
+        .link {
+            stroke: #999;
+            stroke-opacity: 0.6;
+        }
+
+        .node text {
+            font-size: 10px;
+            text-anchor: middle;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="header"></div>
+    <div class="middle">
+        <svg id="network-graph"></svg>
+    </div>
+    <div class="bottom">
+        <div id="echarts-chart" style="width: 100%; height: 100%;"></div>
+    </div>
+
+    <script>
+        // 网络关系图配置
+        const width = document.querySelector('.middle').clientWidth;
+        const height = document.querySelector('.middle').clientHeight;
+
+        // 创建SVG容器
+        const svg = d3.select('#network-graph')
+            .attr('width', width)
+            .attr('height', height);
+
+        // 读取CSV数据
+        d3.csv('network.csv').then(data => {
+            console.log('CSV数据加载成功:', data);
+            // 提取节点和连接
+            const nodes = new Set();
+            const links = [];
+
+            data.forEach(d => {
+                nodes.add(d.Source);
+                nodes.add(d.Target);
+                links.push({
+                    source: d.Source,
+                    target: d.Target,
+                    weight: +d.Weight
+                });
+            });
+
+            console.log('节点数量:', nodes.size);
+            console.log('连接数量:', links.length);
+
+            // 计算每个节点的连接数量
+            const nodeConnections = {};
+            links.forEach(d => {
+                nodeConnections[d.source] = (nodeConnections[d.source] || 0) + 1;
+                nodeConnections[d.target] = (nodeConnections[d.target] || 0) + 1;
+            });
+
+            // 转换节点为数组，并添加连接数量
+            const nodeArray = Array.from(nodes).map(name => ({ 
+                id: name,
+                connections: nodeConnections[name] || 0
+            }));
+
+            // 计算节点大小的比例尺
+            const maxConnections = d3.max(nodeArray, d => d.connections);
+            const minRadius = 6;
+            const maxRadius = 20;
+            const radiusScale = d3.scaleLinear()
+                .domain([1, maxConnections])
+                .range([minRadius, maxRadius]);
+
+            // 创建力导向图
+            const simulation = d3.forceSimulation(nodeArray)
+                .force('link', d3.forceLink(links).id(d => d.id).distance(40))
+                .force('charge', d3.forceManyBody().strength(-200))
+                .force('center', d3.forceCenter(width / 2, height / 2));
+            
+            // 增加迭代次数使布局更稳定
+            simulation.alpha(1).restart();
+
+            // 绘制连接线
+            const link = svg.append('g')
+                .selectAll('line')
+                .data(links)
+                .enter()
+                .append('line')
+                .attr('class', 'link')
+                .attr('stroke-width', d => Math.sqrt(d.weight) * 1.5);
+
+            // 绘制节点
+            const node = svg.append('g')
+                .selectAll('.node')
+                .data(nodeArray)
+                .enter()
+                .append('g')
+                .attr('class', 'node')
+                .call(d3.drag()
+                    .on('start', dragstarted)
+                    .on('drag', dragged)
+                    .on('end', dragended));
+
+            // 添加节点圆圈
+            node.append('circle')
+                .attr('r', d => radiusScale(d.connections))
+                .attr('fill', '#ff6b6b')
+                .attr('stroke', 'white')
+                .attr('stroke-width', 3);
+
+            // 为贾宝玉节点添加图片
+            node.filter(d => d.id === '贾宝玉')
+                .append('image')
+                .attr('xlink:href', 'baoyu.jpeg')
+                .attr('x', d => -radiusScale(d.connections) * 0.8)
+                .attr('y', d => -radiusScale(d.connections) * 0.8)
+                .attr('width', d => radiusScale(d.connections) * 1.6)
+                .attr('height', d => radiusScale(d.connections) * 1.6)
+                .attr('clip-path', d => `circle(${radiusScale(d.connections) * 0.8}px)`);
+
+            // 添加节点文本
+            node.append('text')
+                .attr('dy', d => radiusScale(d.connections) + 12)
+                .attr('fill', '#333')
+                .text(d => d.id);
+
+            // 更新力导向图
+            simulation.on('tick', () => {
+                link
+                    .attr('x1', d => d.source.x)
+                    .attr('y1', d => d.source.y)
+                    .attr('x2', d => d.target.x)
+                    .attr('y2', d => d.target.y);
+
+                node
+                    .attr('transform', d => `translate(${d.x},${d.y})`);
+            });
+
+            // 拖拽函数
+            function dragstarted(event, d) {
+                if (!event.active) simulation.alphaTarget(0.3).restart();
+                d.fx = d.x;
+                d.fy = d.y;
+            }
+
+            function dragged(event, d) {
+                d.fx = event.x;
+                d.fy = event.y;
+            }
+
+            function dragended(event, d) {
+                if (!event.active) simulation.alphaTarget(0);
+                d.fx = null;
+                d.fy = null;
+            }
+        });
+
+        // 初始化ECharts图表
+        const chartDom = document.getElementById('echarts-chart');
+        const myChart = echarts.init(chartDom);
+        
+        const option = {
+            color: ['#80FFA5', '#00DDFF', '#37A2FF', '#FF0087', '#FFBF00'],
+            title: {
+                text: 'Gradient Stacked Area Chart'
+            },
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: {
+                    type: 'cross',
+                    label: {
+                        backgroundColor: '#6a7985'
+                    }
+                }
+            },
+            legend: {
+                data: ['Line 1', 'Line 2', 'Line 3', 'Line 4', 'Line 5']
+            },
+            toolbox: {
+                feature: {
+                    saveAsImage: {}
+                }
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                containLabel: true
+            },
+            xAxis: [
+                {
+                    type: 'category',
+                    boundaryGap: false,
+                    data: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+                }
+            ],
+            yAxis: [
+                {
+                    type: 'value'
+                }
+            ],
+            series: [
+                {
+                    name: 'Line 1',
+                    type: 'line',
+                    stack: 'Total',
+                    smooth: true,
+                    lineStyle: {
+                        width: 0
+                    },
+                    showSymbol: false,
+                    areaStyle: {
+                        opacity: 0.8,
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            {
+                                offset: 0,
+                                color: 'rgb(128, 255, 165)'
+                            },
+                            {
+                                offset: 1,
+                                color: 'rgb(1, 191, 236)'
+                            }
+                        ])
+                    },
+                    emphasis: {
+                        focus: 'series'
+                    },
+                    data: [140, 232, 101, 264, 90, 340, 250]
+                },
+                {
+                    name: 'Line 2',
+                    type: 'line',
+                    stack: 'Total',
+                    smooth: true,
+                    lineStyle: {
+                        width: 0
+                    },
+                    showSymbol: false,
+                    areaStyle: {
+                        opacity: 0.8,
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            {
+                                offset: 0,
+                                color: 'rgb(0, 221, 255)'
+                            },
+                            {
+                                offset: 1,
+                                color: 'rgb(77, 119, 255)'
+                            }
+                        ])
+                    },
+                    emphasis: {
+                        focus: 'series'
+                    },
+                    data: [120, 282, 111, 234, 220, 340, 310]
+                },
+                {
+                    name: 'Line 3',
+                    type: 'line',
+                    stack: 'Total',
+                    smooth: true,
+                    lineStyle: {
+                        width: 0
+                    },
+                    showSymbol: false,
+                    areaStyle: {
+                        opacity: 0.8,
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            {
+                                offset: 0,
+                                color: 'rgb(55, 162, 255)'
+                            },
+                            {
+                                offset: 1,
+                                color: 'rgb(116, 21, 219)'
+                            }
+                        ])
+                    },
+                    emphasis: {
+                        focus: 'series'
+                    },
+                    data: [320, 132, 201, 334, 190, 130, 220]
+                },
+                {
+                    name: 'Line 4',
+                    type: 'line',
+                    stack: 'Total',
+                    smooth: true,
+                    lineStyle: {
+                        width: 0
+                    },
+                    showSymbol: false,
+                    areaStyle: {
+                        opacity: 0.8,
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            {
+                                offset: 0,
+                                color: 'rgb(255, 0, 135)'
+                            },
+                            {
+                                offset: 1,
+                                color: 'rgb(135, 0, 157)'
+                            }
+                        ])
+                    },
+                    emphasis: {
+                        focus: 'series'
+                    },
+                    data: [220, 402, 311, 534, 490, 330, 410]
+                },
+                {
+                    name: 'Line 5',
+                    type: 'line',
+                    stack: 'Total',
+                    smooth: true,
+                    lineStyle: {
+                        width: 0
+                    },
+                    showSymbol: false,
+                    label: {
+                        show: true,
+                        position: 'top'
+                    },
+                    areaStyle: {
+                        opacity: 0.8,
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                            {
+                                offset: 0,
+                                color: 'rgb(255, 191, 0)'
+                            },
+                            {
+                                offset: 1,
+                                color: 'rgb(224, 62, 62)'
+                            }
+                        ])
+                    },
+                    emphasis: {
+                        focus: 'series'
+                    },
+                    data: [820, 932, 901, 934, 1290, 1330, 1320]
+                }
+            ]
+        };
+
+        myChart.setOption(option);
+    </script>
+</body>
+</html>
